@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Изилаб Wrapped 2026 — Статистика кодом</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            background: #0f172a;
+            color: #f8fafc;
+            max-width: 900px;
+            margin: 0 auto;
+            padding: 20px;
+        }
+        .card {
+            background: #1e293b;
+            border-radius: 16px;
+            padding: 20px;
+            margin-bottom: 24px;
+        }
+        .status {
+            color: #94a3b8;
+            font-size: 14px;
+            margin-bottom: 16px;
+        }
+        .status.error {
+            color: #f87171;
+        }
+        .numbers {
+            display: flex;
+            gap: 20px;
+            justify-content: space-between;
+            text-align: center;
+            flex-wrap: wrap;
+        }
+        .numbers > div {
+            flex: 1;
+            min-width: 150px;
+        }
+        .big-num {
+            font-size: 32px;
+            font-weight: bold;
+            color: #38bdf8;
+        }
+        .search-row {
+            display: flex;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+        input {
+            padding: 10px 12px;
+            border-radius: 8px;
+            border: none;
+            width: 260px;
+            max-width: 100%;
+        }
+        button {
+            padding: 10px 18px;
+            border-radius: 8px;
+            border: none;
+            background: #22c55e;
+            color: #000;
+            font-weight: bold;
+            cursor: pointer;
+        }
+        button:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+        }
+        #studentResult {
+            margin-top: 14px;
+            line-height: 1.5;
+        }
+    </style>
+</head>
+<body>
+
+    <h1>Итоги года Изилаб 2026</h1>
+    <div id="status" class="status">Загружаем данные с API Изилаба...</div>
+
+    <!-- Блок 1: Три главные цифры всей школы -->
+    <div class="card numbers">
+        <div>
+            <div class="big-num" id="totalUsers">—</div>
+            <div>Активных учеников</div>
+        </div>
+        <div>
+            <div class="big-num" id="totalProjects">—</div>
+            <div>Проектов в галерее</div>
+        </div>
+        <div>
+            <div class="big-num" id="totalEvents">—</div>
+            <div>Событий за год</div>
+        </div>
+    </div>
+
+    <!-- Блок 2: Поиск своей статистики по нику -->
+    <div class="card">
+        <h2>Найди свой 2026 год</h2>
+        <form id="searchForm" class="search-row">
+            <input type="text" id="nicknameInput" placeholder="Введи свой ник на Изилабе...">
+            <button type="submit" id="searchBtn" disabled>Показать мои итоги</button>
+        </form>
+        <div id="studentResult"></div>
+    </div>
+
+    <!-- Блок 3: Столбчатая диаграмма Топ-5 учеников -->
+    <div class="card">
+        <h2>Топ-5 легенд Изилаба по опыту (XP)</h2>
+        <canvas id="topUsersChart"></canvas>
+    </div>
+
+    <!-- Блок 4: Кольцевая диаграмма направлений проектов -->
+    <div class="card">
+        <h2>Что создавали в 2026 году (направления)</h2>
+        <canvas id="categoriesChart"></canvas>
+    </div>
+
+    <!-- Блок 5: Линейный график активности по часам суток -->
+    <div class="card">
+        <h2>Когда просыпается Изилаб (активность по МСК)</h2>
+        <canvas id="hoursChart"></canvas>
+    </div>
+
+    <script>
+        const API_URL = 'https://easycode-lab.ru/api/public/wrapped-2026';
+        let allUsers = [];
+
+        const statusEl = document.getElementById('status');
+        const searchBtn = document.getElementById('searchBtn');
+        const studentResult = document.getElementById('studentResult');
+
+        // Безопасно выводим строку с жирным значением (без риска XSS из ников)
+        function appendStat(parent, label, value, suffix = '') {
+            parent.append(label);
+            const b = document.createElement('b');
+            b.textContent = value;
+            parent.append(b);
+            if (suffix) parent.append(suffix);
+        }
+
+        // Поиск ученика по нику или user_id (без учёта регистра)
+        document.getElementById('searchForm').addEventListener('submit', (e) => {
+            e.preventDefault();
+            const query = document.getElementById('nicknameInput').value.trim().toLowerCase();
+            studentResult.textContent = '';
+
+            if (!query) return;
+
+            const student = allUsers.find((u) => {
+                const nick = (u.nickname || '').toLowerCase();
+                const id = (u.user_id || '').toLowerCase();
+                return nick === query || id === query;
+            });
+
+            if (!student) {
+                studentResult.textContent = `Ученик «${query}» не найден. Проверь написание ника!`;
+                return;
+            }
+
+            appendStat(studentResult, 'Привет, ', student.nickname || 'ученик', '! ');
+            appendStat(studentResult, 'Уровень: ', student.level ?? 0, ` (${student.xp ?? 0} XP) | `);
+            appendStat(studentResult, 'EasyPass: ', student.easypass_earned ?? 0, ' | ');
+            appendStat(studentResult, 'Билетики: ', student.tickets_earned ?? 0, ' | ');
+            appendStat(studentResult, 'Квизов сдано: ', student.quizzes_completed ?? 0, ' | ');
+            appendStat(studentResult, 'Проектов: ', student.projects_created ?? 0);
+        });
+
+        async function loadWrapped() {
+            try {
+                const response = await fetch(API_URL);
+                if (!response.ok) {
+                    throw new Error(`Сервер ответил ошибкой: ${response.status}`);
+                }
+                const data = await response.json();
+
+                allUsers = data.users || [];
+                const projects = data.projects || [];
+                const events = data.timeline_events || [];
+
+                // 1. Общие цифры школы
+                document.getElementById('totalUsers').textContent = allUsers.length;
+                document.getElementById('totalProjects').textContent = projects.length;
+                document.getElementById('totalEvents').textContent = events.length;
+
+                searchBtn.disabled = false;
+                const updated = data.generated_at ? new Date(data.generated_at).toLocaleString('ru-RU') : 'сейчас';
+                statusEl.textContent = `Данные загружены (актуально на ${updated})`;
+
+                // 2. График №1: Топ-5 по XP
+                const topUsers = [...allUsers]
+                    .sort((a, b) => (b.xp || 0) - (a.xp || 0))
+                    .slice(0, 5);
+
+                new Chart(document.getElementById('topUsersChart'), {
+                    type: 'bar',
+                    data: {
+                        labels: topUsers.map((u) => u.nickname || 'Аноним'),
+                        datasets: [{
+                            label: 'Опыт (XP)',
+                            data: topUsers.map((u) => u.xp || 0),
+                            backgroundColor: '#38bdf8'
+                        }]
+                    },
+                    options: {
+                        plugins: { legend: { labels: { color: '#e2e8f0' } } },
+                        scales: {
+                            x: { ticks: { color: '#cbd5e1' }, grid: { color: '#334155' } },
+                            y: { ticks: { color: '#cbd5e1' }, grid: { color: '#334155' } }
+                        }
+                    }
+                });
+
+                // 3. График №2: Направления проектов
+                const categoriesMap = {};
+                for (const p of projects) {
+                    const cat = p.category || 'Другое';
+                    categoriesMap[cat] = (categoriesMap[cat] || 0) + 1;
+                }
+
+                new Chart(document.getElementById('categoriesChart'), {
+                    type: 'doughnut',
+                    data: {
+                        labels: Object.keys(categoriesMap),
+                        datasets: [{
+                            data: Object.values(categoriesMap),
+                            backgroundColor: ['#22c55e', '#38bdf8', '#f59e0b', '#ec4899', '#a855f7', '#14b8a6', '#f43f5e']
+                        }]
+                    },
+                    options: {
+                        plugins: { legend: { labels: { color: '#e2e8f0' } } }
+                    }
+                });
+
+                // 4. График №3: Активность по часам суток (МСК = UTC + 3)
+                const hoursCounts = new Array(24).fill(0);
+                for (const ev of events) {
+                    if (!ev.created_at) continue;
+                    const dt = new Date(ev.created_at);
+                    if (Number.isNaN(dt.getTime())) continue;
+                    const mskHour = (dt.getUTCHours() + 3) % 24;
+                    hoursCounts[mskHour] += 1;
+                }
+                const hoursLabels = hoursCounts.map((_, h) => `${String(h).padStart(2, '0')}:00`);
+
+                new Chart(document.getElementById('hoursChart'), {
+                    type: 'line',
+                    data: {
+                        labels: hoursLabels,
+                        datasets: [{
+                            label: 'Количество событий',
+                            data: hoursCounts,
+                            borderColor: '#f59e0b',
+                            backgroundColor: 'rgba(245, 158, 11, 0.2)',
+                            tension: 0.3
+                        }]
+                    },
+                    options: {
+                        plugins: { legend: { labels: { color: '#e2e8f0' } } },
+                        scales: {
+                            x: { ticks: { color: '#cbd5e1' }, grid: { color: '#334155' } },
+                            y: { ticks: { color: '#cbd5e1' }, grid: { color: '#334155' } }
+                        }
+                    }
+                });
+            } catch (err) {
+                statusEl.textContent = `Не удалось загрузить данные с API: ${err.message}`;
+                statusEl.classList.add('error');
+                console.error(err);
+            }
+        }
+
+        loadWrapped();
+    </script>
+</body>
+</html>
